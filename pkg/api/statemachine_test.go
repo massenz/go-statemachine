@@ -12,10 +12,10 @@ package api_test
 import (
 	"os"
 
-	"github.com/rs/zerolog"
 	. "github.com/massenz/go-statemachine/pkg/api"
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
+	"github.com/rs/zerolog"
 	"google.golang.org/protobuf/encoding/protojson"
 
 	protos "github.com/massenz/statemachine-proto/golang/api"
@@ -153,6 +153,59 @@ var _ = Describe("FSM Protocol Buffers", func() {
 					},
 				}
 			})
+			Context("validating the configuration", func() {
+				It("accepts states used only as an origin or a destination", func() {
+					Expect(CheckValid(&spaceship)).To(Succeed())
+				})
+				It("requires a name", func() {
+					spaceship.Name = ""
+					Expect(CheckValid(&spaceship)).To(MatchError(MissingNameConfigurationError))
+				})
+				It("requires at least one state", func() {
+					spaceship.States = nil
+					Expect(CheckValid(&spaceship)).To(MatchError(MissingStatesConfigurationError))
+				})
+				It("rejects an empty starting state", func() {
+					spaceship.StartingState = ""
+					Expect(CheckValid(&spaceship)).To(MatchError(EmptyStartingStateConfigurationError))
+				})
+				It("rejects a starting state outside the configured states", func() {
+					spaceship.StartingState = "moon"
+					Expect(CheckValid(&spaceship)).To(MatchError(MismatchStartingStateConfigurationError))
+				})
+				It("identifies the state missing from all transitions", func() {
+					spaceship.States = append(spaceship.States, "moon")
+					Expect(CheckValid(&spaceship)).To(MatchError("state moon is not used in any of the transitions"))
+				})
+			})
+
+			Context("validating a configured machine", func() {
+				var lander *ConfiguredStateMachine
+
+				BeforeEach(func() {
+					var err error
+					lander, err = NewStateMachine(&spaceship)
+					Expect(err).NotTo(HaveOccurred())
+				})
+
+				It("remains valid after leaving the starting state", func() {
+					Expect(lander.SendEvent(NewEvent("launch"))).To(Succeed())
+					Expect(lander.CheckValid()).To(BeTrue())
+				})
+				It("rejects an invalid configuration even if the current state and ID match", func() {
+					lander.Config.StartingState = ""
+					Expect(lander.CheckValid()).To(BeFalse())
+				})
+				It("rejects an unknown current state", func() {
+					lander.FSM.State = "moon"
+					Expect(lander.CheckValid()).To(BeFalse())
+				})
+				It("rejects a different configuration version", func() {
+					lander.FSM.ConfigId = "mars_rover:v1.0"
+					Expect(lander.CheckValid()).To(BeFalse())
+				})
+			})
+
 			It("can transition across states ", func() {
 				lander, err := NewStateMachine(&spaceship)
 				Expect(err).ToNot(HaveOccurred())
